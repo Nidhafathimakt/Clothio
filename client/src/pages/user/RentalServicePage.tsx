@@ -1,171 +1,203 @@
-import React from 'react';
-import { Calendar, Clock, Truck, Shirt } from 'lucide-react';
+import { useState } from 'react';
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { Calendar, Clock, Truck, Shirt, X } from 'lucide-react';
+import { rentalService } from '../../services/rentalService';
+import { initiateRazorpayPayment } from '../../utils/razorpay';
+import { useAuth } from '../../context/AuthContext';
+import { Link, useNavigate } from 'react-router-dom';
+import toast from 'react-hot-toast';
 
-const rentalProducts = [
-  {
-    id: 1,
-    name: 'Designer Evening Gown',
-    designer: 'Vera Wang',
-    price: 89.99,
-    retailPrice: 1200,
-    image: 'https://images.unsplash.com/photo-1566174053879-31528523f8ae?ixlib=rb-4.0.3&ixid=M3wxMjA3fDB8MHxwaG90by1wYWdlfHx8fGVufDB8fHx8fA%3D%3D&auto=format&fit=crop&w=1008&q=80',
-  },
-  {
-    id: 2,
-    name: 'Sequin Cocktail Dress',
-    designer: 'Elie Saab',
-    price: 69.99,
-    retailPrice: 850,
-    image: 'https://images.unsplash.com/photo-1595777457583-95e059d581b8?ixlib=rb-4.0.3&ixid=M3wxMjA3fDB8MHxwaG90by1wYWdlfHx8fGVufDB8fHx8fA%3D%3D&auto=format&fit=crop&w=1983&q=80',
-  },
-  {
-    id: 3,
-    name: 'Embellished Bridal Lehenga',
-    designer: 'Sabyasachi',
-    price: 129.99,
-    retailPrice: 3500,
-    image: 'https://images.unsplash.com/photo-1610030469668-8e4a7c2f1e1f?ixlib=rb-4.0.3&ixid=M3wxMjA3fDB8MHxwaG90by1wYWdlfHx8fGVufDB8fHx8fA%3D%3D&auto=format&fit=crop&w=1974&q=80',
-  },
-  {
-    id: 4,
-    name: 'Satin Slip Gown',
-    designer: 'Ralph Lauren',
-    price: 59.99,
-    retailPrice: 695,
-    image: 'https://images.unsplash.com/photo-1566174053879-31528523f8ae?ixlib=rb-4.0.3&ixid=M3wxMjA3fDB8MHxwaG90by1wYWdlfHx8fGVufDB8fHx8fA%3D%3D&auto=format&fit=crop&w=1008&q=80',
-  },
-];
+const RentalServicePage = () => {
+  const { user, isAuthenticated } = useAuth();
+  const navigate = useNavigate();
+  const queryClient = useQueryClient();
+  const [bookingProduct, setBookingProduct] = useState<{
+    _id: string; name: string; pricePerDay: number; minDays: number; maxDays: number; sizes?: string[]; colors?: string[];
+  } | null>(null);
+  const [form, setForm] = useState({ startDate: '', durationDays: 4, size: '', color: '', street: '', city: '', phone: '' });
 
-const RentalServicePage: React.FC = () => {
+  const { data: products, isLoading } = useQuery({
+    queryKey: ['rental-products'],
+    queryFn: rentalService.getProducts,
+  });
+
+  const { data: myRentals } = useQuery({
+    queryKey: ['my-rentals'],
+    queryFn: rentalService.getMyRentals,
+    enabled: isAuthenticated,
+  });
+
+  const bookRental = useMutation({
+    mutationFn: async () => {
+      if (!bookingProduct) throw new Error('No product selected');
+      const { order, keyId } = await rentalService.bookRental({
+        productId: bookingProduct._id,
+        startDate: form.startDate,
+        durationDays: form.durationDays,
+        size: form.size,
+        color: form.color,
+        shippingAddress: { street: form.street, city: form.city, phone: form.phone },
+      });
+      return new Promise((resolve, reject) => {
+        initiateRazorpayPayment({
+          keyId,
+          amount: order.amount / 100,
+          orderId: order.id,
+          description: `Rental: ${bookingProduct.name}`,
+          userName: user?.name,
+          userEmail: user?.email,
+          onSuccess: async (response) => {
+            const rental = await rentalService.confirmPayment({
+              razorpayOrderId: response.razorpay_order_id,
+              razorpayPaymentId: response.razorpay_payment_id,
+              razorpaySignature: response.razorpay_signature,
+            });
+            resolve(rental);
+          },
+          onFailure: reject,
+        });
+      });
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['my-rentals'] });
+      setBookingProduct(null);
+      toast.success('Rental booked successfully!');
+    },
+    onError: (err: Error) => toast.error(err.message),
+  });
+
+  const handleRent = (product: typeof bookingProduct) => {
+    if (!isAuthenticated) {
+      toast.error('Please login to rent');
+      navigate('/login');
+      return;
+    }
+    setBookingProduct(product);
+    setForm({ ...form, durationDays: product?.minDays || 4 });
+  };
+
   return (
-    <div>
-      {/* Hero Section */}
-      <div className="relative h-[500px]">
-        <div 
-          className="absolute inset-0 bg-cover bg-center" 
-          style={{ backgroundImage: 'url(https://images.unsplash.com/photo-1490481651871-ab68de25d43d?ixlib=rb-4.0.3&ixid=M3wxMjA3fDB8MHxwaG90by1wYWdlfHx8fGVufDB8fHx8fA%3D%3D&auto=format&fit=crop&w=2070&q=80)' }}
-        >
-          <div className="absolute inset-0 bg-black bg-opacity-50"></div>
+    <div className="dark:bg-gray-950">
+      <div className="relative h-[400px] md:h-[500px]">
+        <div className="absolute inset-0 bg-cover bg-center" style={{ backgroundImage: 'url(https://images.unsplash.com/photo-1490481651871-ab68de25d43d?w=1200)' }}>
+          <div className="absolute inset-0 bg-black/50" />
         </div>
         <div className="absolute inset-0 flex items-center">
           <div className="container mx-auto px-4">
-            <div className="max-w-lg text-white">
-              <h1 className="text-4xl font-bold mb-4">Dress Rental Service</h1>
-              <p className="text-xl mb-6">
-                Wear designer dresses for your special occasions without breaking the bank
-              </p>
-              <button className="bg-white text-gray-900 px-6 py-3 rounded-md font-medium hover:bg-gray-100 transition duration-300">
-                Browse Collection
-              </button>
-            </div>
+            <h1 className="text-4xl font-bold text-white mb-4 font-display">Dress Rental Service</h1>
+            <p className="text-xl text-white/90 max-w-lg">Wear designer pieces for special occasions without the retail price</p>
           </div>
         </div>
       </div>
 
-      {/* How It Works */}
-      <section className="py-16 bg-gray-50">
+      <section className="py-16 bg-gray-50 dark:bg-gray-900">
         <div className="container mx-auto px-4">
-          <h2 className="text-3xl font-bold text-center mb-12">How It Works</h2>
-          <div className="grid grid-cols-1 md:grid-cols-4 gap-8">
-            <div className="text-center">
-              <div className="bg-blue-100 w-16 h-16 rounded-full flex items-center justify-center mx-auto mb-4">
-                <Shirt className="text-blue-600" size={28} />
-              </div>
-              <h3 className="font-semibold text-lg mb-2">1. Choose Your Dress</h3>
-              <p className="text-gray-600">Browse our collection and select the perfect dress for your occasion</p>
-            </div>
-            <div className="text-center">
-              <div className="bg-blue-100 w-16 h-16 rounded-full flex items-center justify-center mx-auto mb-4">
-                <Calendar className="text-blue-600" size={28} />
-              </div>
-              <h3 className="font-semibold text-lg mb-2">2. Book Your Dates</h3>
-              <p className="text-gray-600">Select your rental period (4-8 days) and check availability</p>
-            </div>
-            <div className="text-center">
-              <div className="bg-blue-100 w-16 h-16 rounded-full flex items-center justify-center mx-auto mb-4">
-                <Truck className="text-blue-600" size={28} />
-              </div>
-              <h3 className="font-semibold text-lg mb-2">3. Receive Your Dress</h3>
-              <p className="text-gray-600">We'll deliver your dress 1-2 days before your event</p>
-            </div>
-            <div className="text-center">
-              <div className="bg-blue-100 w-16 h-16 rounded-full flex items-center justify-center mx-auto mb-4">
-                <Clock className="text-blue-600" size={28} />
-              </div>
-              <h3 className="font-semibold text-lg mb-2">4. Return After Use</h3>
-              <p className="text-gray-600">Use the prepaid return label to send the dress back</p>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      {/* Featured Rentals */}
-      <section className="py-16">
-        <div className="container mx-auto px-4">
-          <h2 className="text-3xl font-bold text-center mb-12">Featured Rentals</h2>
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-8">
-            {rentalProducts.map((product) => (
-              <div key={product.id} className="bg-white rounded-lg shadow-md overflow-hidden group">
-                <div className="relative aspect-[3/4] overflow-hidden">
-                  <img 
-                    src={product.image} 
-                    alt={product.name} 
-                    className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-110"
-                  />
-                  <div className="absolute top-0 right-0 bg-blue-600 text-white px-3 py-1 text-sm font-medium">
-                    Rental
-                  </div>
+          <h2 className="text-3xl font-bold text-center mb-12 dark:text-white">How It Works</h2>
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-6">
+            {[
+              { icon: Shirt, title: 'Choose', desc: 'Pick your perfect piece' },
+              { icon: Calendar, title: 'Book Dates', desc: 'Select 4-8 day rental' },
+              { icon: Truck, title: 'Receive', desc: 'Delivered before event' },
+              { icon: Clock, title: 'Return', desc: 'Easy prepaid return' },
+            ].map(({ icon: Icon, title, desc }) => (
+              <div key={title} className="text-center">
+                <div className="bg-rose-100 dark:bg-rose-900/30 w-14 h-14 rounded-full flex items-center justify-center mx-auto mb-3">
+                  <Icon className="text-rose-500" size={24} />
                 </div>
-                <div className="p-4">
-                  <h3 className="font-medium text-lg">{product.name}</h3>
-                  <p className="text-gray-600 text-sm mb-2">By {product.designer}</p>
-                  <div className="flex justify-between items-center">
-                    <div>
-                      <p className="font-bold text-blue-600">${product.price} / 4 days</p>
-                      <p className="text-gray-500 text-sm">Retail: ${product.retailPrice}</p>
-                    </div>
-                    <button className="bg-black text-white px-3 py-1 rounded text-sm hover:bg-gray-800">
-                      Rent Now
-                    </button>
-                  </div>
-                </div>
+                <h3 className="font-semibold dark:text-white">{title}</h3>
+                <p className="text-sm text-gray-500 dark:text-gray-400">{desc}</p>
               </div>
             ))}
           </div>
-          <div className="text-center mt-10">
-            <button className="border border-gray-900 text-gray-900 px-6 py-3 rounded-md font-medium hover:bg-gray-900 hover:text-white transition duration-300">
-              View All Rentals
-            </button>
-          </div>
         </div>
       </section>
 
-      {/* Benefits */}
-      <section className="py-16 bg-blue-50">
+      <section className="py-16">
         <div className="container mx-auto px-4">
-          <h2 className="text-3xl font-bold text-center mb-12">Why Rent With Us</h2>
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-8">
-            <div className="bg-white p-6 rounded-lg shadow-md">
-              <h3 className="font-semibold text-lg mb-3">Save Money</h3>
-              <p className="text-gray-600">
-                Rent designer dresses at a fraction of the retail price. Why buy when you can rent?
-              </p>
+          <h2 className="text-3xl font-bold text-center mb-10 dark:text-white">Featured Rentals</h2>
+          {isLoading ? (
+            <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-6">
+              {[...Array(4)].map((_, i) => <div key={i} className="h-72 bg-gray-200 dark:bg-gray-800 rounded-xl animate-pulse" />)}
             </div>
-            <div className="bg-white p-6 rounded-lg shadow-md">
-              <h3 className="font-semibold text-lg mb-3">Sustainable Fashion</h3>
-              <p className="text-gray-600">
-                Reduce waste and your carbon footprint by renting instead of buying dresses you'll only wear once.
-              </p>
+          ) : (
+            <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-6">
+              {(products || []).map((p: { _id: string; name: string; brand: string; pricePerDay: number; retailPrice: number; images?: string[]; minDays: number; maxDays: number; sizes?: string[]; colors?: string[] }) => (
+                <div key={p._id} className="bg-white dark:bg-gray-900 rounded-xl overflow-hidden shadow-sm hover:shadow-lg transition group">
+                  <div className="relative aspect-[3/4] overflow-hidden">
+                    <img src={p.images?.[0] || 'https://via.placeholder.com/300'} alt={p.name} className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500" />
+                    <span className="absolute top-3 right-3 bg-rose-500 text-white text-xs px-2 py-1 rounded-full">Rental</span>
+                  </div>
+                  <div className="p-4">
+                    <h3 className="font-medium dark:text-white">{p.name}</h3>
+                    <p className="text-sm text-gray-500">{p.brand}</p>
+                    <div className="flex justify-between items-center mt-3">
+                      <div>
+                        <p className="font-bold text-rose-500">₹{p.pricePerDay}/day</p>
+                        <p className="text-xs text-gray-400">Retail: ₹{p.retailPrice?.toLocaleString()}</p>
+                      </div>
+                      <button onClick={() => handleRent(p)} className="bg-gray-900 dark:bg-rose-600 text-white px-4 py-2 rounded-lg text-sm hover:opacity-90">
+                        Rent Now
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              ))}
             </div>
-            <div className="bg-white p-6 rounded-lg shadow-md">
-              <h3 className="font-semibold text-lg mb-3">Dry Cleaning Included</h3>
-              <p className="text-gray-600">
-                Don't worry about cleaning. Return the dress as is, and we'll handle the cleaning process.
-              </p>
+          )}
+        </div>
+      </section>
+
+      {isAuthenticated && myRentals?.length > 0 && (
+        <section className="py-12 bg-gray-50 dark:bg-gray-900">
+          <div className="container mx-auto px-4">
+            <h2 className="text-2xl font-bold mb-6 dark:text-white">My Rentals</h2>
+            <div className="space-y-4">
+              {myRentals.map((r: { _id: string; productName: string; startDate: string; endDate: string; totalAmount: number; status: string }) => (
+                <div key={r._id} className="bg-white dark:bg-gray-800 p-4 rounded-xl flex justify-between items-center">
+                  <div>
+                    <p className="font-medium dark:text-white">{r.productName}</p>
+                    <p className="text-sm text-gray-500">{new Date(r.startDate).toLocaleDateString()} — {new Date(r.endDate).toLocaleDateString()}</p>
+                  </div>
+                  <div className="text-right">
+                    <p className="font-semibold text-rose-500">₹{r.totalAmount}</p>
+                    <span className="text-xs capitalize px-2 py-0.5 bg-gray-100 dark:bg-gray-700 rounded-full">{r.status}</span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </section>
+      )}
+
+      {bookingProduct && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm">
+          <div className="bg-white dark:bg-gray-900 rounded-2xl w-full max-w-md p-6 animate-slide-up">
+            <div className="flex justify-between items-center mb-4">
+              <h3 className="text-lg font-semibold dark:text-white">Book: {bookingProduct.name}</h3>
+              <button onClick={() => setBookingProduct(null)}><X size={20} className="dark:text-white" /></button>
+            </div>
+            <div className="space-y-3">
+              <input type="date" value={form.startDate} onChange={(e) => setForm({ ...form, startDate: e.target.value })} className="w-full px-4 py-2 border rounded-lg dark:bg-gray-800 dark:border-gray-600 dark:text-white" required />
+              <select value={form.durationDays} onChange={(e) => setForm({ ...form, durationDays: Number(e.target.value) })} className="w-full px-4 py-2 border rounded-lg dark:bg-gray-800 dark:border-gray-600 dark:text-white">
+                {Array.from({ length: bookingProduct.maxDays - bookingProduct.minDays + 1 }, (_, i) => bookingProduct.minDays + i).map((d) => (
+                  <option key={d} value={d}>{d} days — ₹{bookingProduct.pricePerDay * d}</option>
+                ))}
+              </select>
+              <input placeholder="Street address" value={form.street} onChange={(e) => setForm({ ...form, street: e.target.value })} className="w-full px-4 py-2 border rounded-lg dark:bg-gray-800 dark:border-gray-600 dark:text-white" />
+              <input placeholder="City" value={form.city} onChange={(e) => setForm({ ...form, city: e.target.value })} className="w-full px-4 py-2 border rounded-lg dark:bg-gray-800 dark:border-gray-600 dark:text-white" />
+              <input placeholder="Phone" value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} className="w-full px-4 py-2 border rounded-lg dark:bg-gray-800 dark:border-gray-600 dark:text-white" />
+              <p className="text-lg font-bold text-rose-500">Total: ₹{bookingProduct.pricePerDay * form.durationDays}</p>
+              <button
+                onClick={() => bookRental.mutate()}
+                disabled={!form.startDate || bookRental.isPending}
+                className="w-full py-3 bg-rose-500 text-white rounded-xl hover:bg-rose-600 disabled:opacity-50"
+              >
+                {bookRental.isPending ? 'Processing...' : 'Pay & Book'}
+              </button>
             </div>
           </div>
         </div>
-      </section>
+      )}
     </div>
   );
 };
